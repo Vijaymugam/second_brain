@@ -1,0 +1,250 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// -------------------------
+// ENUMS
+// -------------------------
+
+enum DocumentStatus {
+  UPLOADED
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+enum OtpPurpose {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+// -------------------------
+// USER
+// -------------------------
+
+model User {
+  id           String  @id @default(cuid())
+  name         String
+  email        String? @unique
+  phone        String? @unique
+  passwordHash String
+
+  isEmailVerified Boolean @default(false)
+  isPhoneVerified Boolean @default(false)
+  isActive        Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  documents      Document[]
+  collections    Collection[]
+  conversations  Conversation[]
+  passwordResets PasswordReset[]
+  settings       UserSetting?
+
+  @@index([createdAt])
+}
+
+// -------------------------
+// PASSWORD RESET / OTP
+// -------------------------
+
+model PasswordReset {
+  id        String     @id @default(cuid())
+  userId    String
+  otpHash   String
+  purpose   OtpPurpose
+  expiresAt DateTime
+  attempts  Int        @default(0)
+  usedAt    DateTime?
+  createdAt DateTime   @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+  @@index([expiresAt])
+}
+
+// -------------------------
+// DOCUMENTS
+// -------------------------
+
+model Document {
+  id            String         @id @default(cuid())
+  userId        String
+  name          String
+  originalName  String
+  mimeType      String
+  extension     String
+  size          BigInt
+  storagePath   String
+  extractedText String?        @db.LongText
+  status        DocumentStatus @default(UPLOADED)
+  errorMessage  String?        @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user        User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chunks      DocumentChunk[]
+  collections CollectionDocument[]
+  sources     MessageSource[]
+
+  @@index([userId, createdAt])
+  @@index([userId, status])
+}
+
+// -------------------------
+// DOCUMENT CHUNKS + EMBEDDINGS
+// -------------------------
+
+model DocumentChunk {
+  id         String @id @default(cuid())
+  documentId String
+  chunkIndex Int
+  content    String @db.LongText
+  embedding  Json?
+
+  tokenCount Int?
+  pageNumber Int?
+
+  createdAt DateTime @default(now())
+
+  document Document        @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  sources  MessageSource[]
+
+  @@unique([documentId, chunkIndex])
+  @@index([documentId])
+}
+
+// -------------------------
+// COLLECTIONS
+// -------------------------
+
+model Collection {
+  id          String  @id @default(cuid())
+  userId      String
+  name        String
+  description String? @db.Text
+  color       String? @default("#8c78f7")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user      User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  documents CollectionDocument[]
+
+  @@unique([userId, name])
+  @@index([userId])
+}
+
+// -------------------------
+// COLLECTION-DOCUMENT RELATION
+// -------------------------
+
+model CollectionDocument {
+  collectionId String
+  documentId   String
+  addedAt      DateTime @default(now())
+
+  collection Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  document   Document   @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@id([collectionId, documentId])
+  @@index([documentId])
+}
+
+// -------------------------
+// CONVERSATIONS
+// -------------------------
+
+model Conversation {
+  id       String  @id @default(cuid())
+  userId   String
+  title    String  @default("New conversation")
+  isPinned Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages Message[]
+
+  @@index([userId, updatedAt])
+}
+
+// -------------------------
+// CHAT MESSAGES
+// -------------------------
+
+model Message {
+  id             String      @id @default(cuid())
+  conversationId String
+  role           MessageRole
+  content        String      @db.LongText
+
+  model            String?
+  promptTokens     Int?
+  completionTokens Int?
+  createdAt        DateTime @default(now())
+
+  conversation Conversation    @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sources      MessageSource[]
+
+  @@index([conversationId, createdAt])
+}
+
+// -------------------------
+// MESSAGE SOURCES
+// -------------------------
+
+model MessageSource {
+  id         String  @id @default(cuid())
+  messageId  String
+  documentId String
+  chunkId    String?
+  position   Int
+
+  relevanceScore Float?
+  excerpt        String? @db.Text
+
+  message  Message        @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  document Document       @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  chunk    DocumentChunk? @relation(fields: [chunkId], references: [id], onDelete: SetNull)
+
+  @@unique([messageId, position])
+  @@index([documentId])
+}
+
+// -------------------------
+// USER SETTINGS
+// -------------------------
+
+model UserSetting {
+  id     String @id @default(cuid())
+  userId String @unique
+
+  theme            String  @default("dark")
+  language         String  @default("en")
+  notifications    Boolean @default(true)
+  defaultModel     String?
+  embeddingModel   String?
+  temperature      Float   @default(0.7)
+  maxContextChunks Int     @default(5)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
